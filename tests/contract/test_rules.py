@@ -226,6 +226,17 @@ def test_ending_rejects_a_motion_only_element_left_visible():
             ".leave{animation:leave 1s both}@keyframes leave{0%{opacity:0}50%{opacity:1}}", leave))
 
 
+def test_clock_accepts_a_loop_on_it_and_rejects_any_other():
+    def loop(timing, style=""):
+        return animated(f".tw{{animation:tw 2s {timing} infinite}}@keyframes tw{{50%{{opacity:.4}}}}", f'<g class="tw" style="{style}"/>')
+    rules.loops_share_one_clock(loop("steps(30)", "animation-delay:-.7s"))
+    rules.loops_share_one_clock(loop("steps(60)", "animation-duration:4s"))
+    for bad, message in ((loop("ease-in-out"), "every frame"), (loop("steps(20)"), "off the clock"),
+                         (loop("steps(30)", "animation-delay:-.37s"), "between two ticks")):
+        with pytest.raises(AssertionError, match=message):
+            rules.loops_share_one_clock(bad)
+
+
 def test_ending_leaves_loops_alone():
     rules.animations_end_at_rest(animated(
         ".soft{animation:soft 60s linear infinite}@keyframes soft{to{transform:rotate(360deg)}}"))

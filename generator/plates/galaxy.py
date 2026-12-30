@@ -18,7 +18,7 @@ import math
 import random
 
 from generator.model import recency
-from generator.motion import Motion
+from generator.motion import Motion, ticks
 from generator.svg import PARTICLE_GROUP, clean, dots, dots_d, frame, num, spike_half, star, star_defs
 from generator.typeset import Typesetter, covers, font, measure, wrap
 
@@ -28,7 +28,7 @@ TURNS = 1.5                       # turns from R0 to the rim
 FLOW_STEPS = 4                    # keyframes per loop; keeps the scale close to exponential
 
 # particles per tile, seconds per loop, inner cut, outer cut (fractions of the radius), size multiplier
-LAYERS = ((95, 22, 0.0, 1.0, 1.0), (75, 29, 0.0, 0.6, 1.8), (75, 25, 0.4, 1.0, 1.0))
+LAYERS = ((95, 22, 0.0, 1.0, 1.0), (75, 29.2, 0.0, 0.6, 1.8), (75, 25.2, 0.4, 1.0, 1.0))
 # diameter as a fraction of the tile's radius, share of the particles, opacity, bloom
 SIZES = ((0.0085, 0.55, 0.9, False), (0.014, 0.28, 1.0, False), (0.022, 0.13, 1.0, True), (0.034, 0.04, 1.0, True))
 BULGE_SIZES = (1.0, 1.7, 2.5, 3.6)                     # pixels; the bulge does not flow, so it has no tile
@@ -187,7 +187,7 @@ def dust(geo: Geometry, cuts: list, theme, rng, motion, keep: float = 1.0) -> tu
     frames = "".join(
         f"{num(100 * q / FLOW_STEPS)}%{{transform:rotate({num(geo.flow(q / FLOW_STEPS)[0], 2)}deg) "
         f"scale({num(geo.flow(q / FLOW_STEPS)[1], 4)})}}" for q in range(FLOW_STEPS + 1))
-    motion.define("flow", f".flow{{animation:flow 22s linear infinite}}@keyframes flow{{{frames}}}")
+    motion.define("flow", f".flow{{animation:flow 22s infinite}}@keyframes flow{{{frames}}}")
 
     R = geo.radius
     layers = LAYERS[:max(1, min(len(LAYERS), MAX_FLOWING // max(len(cuts), 1)))]
@@ -225,7 +225,7 @@ def dust(geo: Geometry, cuts: list, theme, rng, motion, keep: float = 1.0) -> tu
         placed = "".join(f'<use href="#{tile}" transform="rotate({num(leaves + geo.copy(j)[0], 2)}) '
                          f'scale({num(geo.copy(j)[1], 4)})"/>' for j in copies)
         phase = rng.uniform(0, seconds)                     # drawn whether or not motion is on
-        flowing = f'<g{motion.cls("flow", delay=-phase, duration=seconds)}>{placed}</g>'
+        flowing = f'<g{motion.cls("flow", delay=-phase, duration=seconds, timing=ticks(seconds / FLOW_STEPS))}>{placed}</g>'
         reaches.setdefault(num(r_hi), []).append(f'<g{clip}>{flowing}</g>' if clip else flowing)
 
     body = []

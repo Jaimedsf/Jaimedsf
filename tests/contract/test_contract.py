@@ -75,6 +75,10 @@ def test_animations_end_on_the_still_image(moving):
     rules.animations_end_at_rest(moving)
 
 
+def test_loops_share_one_clock(moving):
+    rules.loops_share_one_clock(moving)
+
+
 def test_no_forbidden_techniques(moving):
     rules.no_forbidden_techniques(moving)
 
