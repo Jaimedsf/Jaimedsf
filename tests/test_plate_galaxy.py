@@ -86,15 +86,49 @@ def make_dust(cuts=(196.0, 171.5), mobile=False, motion=True, seed="ada"):
     return geo, mo, defs, body
 
 
-def test_each_arm_has_three_layers_each_behind_a_mask():
+def veils(body):
+    """[(where in the markup, the radius beyond which the dust before it is hidden)]"""
+    return [(m.start(), float(m.group(1)) / 0.9) for m in
+            re.finditer(r'<circle r="([\d.]+)" stroke="url\(#g\d+\)" stroke-width="[\d.]+"/><path fill="', body)]
+
+
+def test_each_arm_has_three_layers_and_each_reach_one_veil():
     _geo, _mo, defs, body = make_dust()
-    assert body.count('mask="url(#') == 6
-    assert defs.count("<mask ") == 5          # the inner layer ends at the same radius on both arms
+    assert body.count('class="flow"') == 6
+    assert len(veils(body)) == defs.count("<radialGradient ") == 3       # the inner layer ends at the same radius on both arms
+    assert "mask" not in defs + body
+
+
+def test_veils_grow_outwards_and_end_after_the_last_flowing_layer():
+    """A veil hides what was drawn before it, so a layer must never precede a veil shorter than itself."""
+    _geo, _mo, _defs, body = make_dust(cuts=(196.0, 110.0, 150.0))
+    found = veils(body)
+    assert [radius for _at, radius in found] == sorted(radius for _at, radius in found)
+    assert found[-1][0] > body.rindex('class="flow"')
+    assert body.index('class="swirl"') > found[-1][0]                    # the bulge is not veiled
+
+
+def test_a_veil_is_painted_in_the_plates_own_background():
+    for theme in (SKY, get_theme("deep-sky", "light")):
+        defs, body = dust(Geometry(False, 1), [196.0], theme, random.Random("ada"), Motion(True))
+        assert f'<stop offset=".8" stop-color="{theme.bg}" stop-opacity="0"/><stop offset="1" stop-color="{theme.bg}"/>' in defs
+        assert f'<path fill="{theme.bg}" fill-rule="evenodd"' in body
+
+
+def test_a_layer_that_starts_away_from_the_core_is_clipped_there():
+    _geo, _mo, defs, body = make_dust()
+    assert body.count('clip-path="url(#k0)"') == 2 and defs.count("<clipPath ") == 1      # one of the three layers, on each arm
+
+
+def test_the_sky_is_drawn_over_the_galaxys_veils():
+    svg = plate()
+    twinkling = re.search(r'<circle [^>]*fill-opacity="[\d.]+" class="tw"', svg).start()
+    assert twinkling > veils(svg)[-1][0]
 
 
 def test_a_short_arm_skips_the_layer_that_would_lie_beyond_its_cut():
     _geo, _mo, _defs, body = make_dust(cuts=(196.0, 60.0))
-    assert body.count('mask="url(#') == 5
+    assert body.count('class="flow"') == 5
 
 
 def test_tile_copies_reach_from_the_rim_down_into_the_core():
@@ -127,7 +161,7 @@ def test_the_bulge_swirls():
 def test_without_motion_the_dust_is_the_same_but_still():
     _geo, mo, defs, body = make_dust(motion=False)
     assert "class=" not in body and mo.css() == ""
-    assert body.count("<use ") > 20 and body.count('mask="url(#') == 6
+    assert body.count("<use ") > 20 and len(veils(body)) == 3
 
 
 def test_same_seed_same_dust_and_another_seed_another_dust():
@@ -158,7 +192,7 @@ def drawn_particles(arms):
     """How many particles the flowing layers put on screen: each tile's count times its copies."""
     _geo, _mo, defs, body = make_dust(cuts=(196.0,) * arms)
     per_tile = {tile: content.count("h.01") for tile, content in re.findall(
-        r'<g id="(t\d+)">(.*?)</g>(?=<g id="t\d+">|<radialGradient|<mask|$)', defs)}
+        r'<g id="(t\d+)">(.*?)</g>(?=<g id="t\d+">|<radialGradient|<clipPath|$)', defs)}
     # a bright particle is written once and drawn through five layers; count it once
     return sum(per_tile[tile] for tile in re.findall(r'<use href="#(t\d+)"', body))
 
@@ -174,14 +208,14 @@ def test_with_many_arms_the_dust_thins_so_the_galaxy_never_gets_heavier(arms):
     assert drawn_particles(arms) >= 0.6 * drawn_particles(4)
 
 
-def test_layers_of_the_same_reach_share_one_mask():
+def test_layers_of_the_same_reach_share_one_veil():
     _geo, _mo, defs, body = make_dust(cuts=(196.0,) * 6)
-    assert defs.count("<mask ") == 3 and body.count('mask="url(#') == 18
+    assert len(veils(body)) == 2 and body.count('class="flow"') == 18
 
 
 def test_bright_particles_of_one_size_share_their_bloom_layers_whatever_their_colour():
     _geo, _mo, defs, _body = make_dust(cuts=(196.0,))
-    tiles = re.findall(r'<g id="t\d+">.*?(?=<g id="t\d+">|<radialGradient)', defs)
+    tiles = re.findall(r'<g id="t\d+">.*?(?=<g id="t\d+">|<radialGradient|<clipPath)', defs)
     assert len(tiles) == 3
     for tile in tiles:
         colours = set(re.findall(r'stroke="(#[0-9a-f]{6})"', tile))
@@ -468,6 +502,31 @@ def test_plate_sizes():
     assert rules.viewbox(plate(mobile=True)) == (390, 478)
 
 
+CHIP = r'<g fill="#[0-9a-f]{6}">(?:<rect [^>]*/>){8}</g>'         # the soft backdrop behind a star's name
+
+
+def test_a_labels_backdrop_is_as_soft_as_a_blur_without_being_one():
+    chip = galaxy._chip((100, 50, 80, 15), ("#000000", 0.5))
+    shapes = [tuple(float(v) for v in m) for m in re.findall(
+        r'x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="[\d.]+" fill-opacity="([\d.]+)"', chip)]
+    assert len(shapes) == 8
+
+    def painted(px, py):
+        clear = 1.0
+        for x, y, w, h, alpha in shapes:
+            clear *= 1 - alpha if x <= px <= x + w and y <= py <= y + h else 1
+        return 1 - clear
+
+    def blurred(px, py):
+        side = lambda p, lo, hi: (math.erf((hi - p) / (5.5 * math.sqrt(2))) - math.erf((lo - p) / (5.5 * math.sqrt(2)))) / 2
+        return 0.5 * side(px, 100, 180) * side(py, 50, 65)
+
+    for px in range(80, 201, 3):
+        assert painted(px, 57.5) == pytest.approx(blurred(px, 57.5), abs=0.04)
+    for py in range(35, 81, 2):
+        assert painted(140, py) == pytest.approx(blurred(140, py), abs=0.04)
+
+
 def test_one_star_per_repository():
     assert star_count(plate()) == 15
     assert star_count(plate(mobile=True)) == 15
@@ -476,7 +535,7 @@ def test_one_star_per_repository():
 def test_featured_and_brightest_repositories_are_named():
     names = texts(plate())
     assert "nebula-ui" in names and "stargate-api" in names
-    assert plate().count('filter="url(#lb)"') == 2
+    assert len(re.findall(CHIP, plate())) == 2
 
 
 def test_arm_names_are_set_along_their_curves():
@@ -522,7 +581,7 @@ def test_entrance_actors_are_the_only_motion_only_elements_and_vanish_without_mo
 def test_empty_profile_is_a_galaxy_of_dust_with_no_star_and_no_label():
     svg = plate(model=EMPTY)
     ET.fromstring(svg)
-    assert star_count(svg) == 0 and 'filter="url(#lb)"' not in svg
+    assert star_count(svg) == 0 and not re.search(CHIP, svg)
     assert "No public repositories yet" in svg
 
 
@@ -641,11 +700,12 @@ def test_a_label_keeps_off_whatever_is_already_written_there():
     assert not overlap(blocked[3], free[3])
 
 
-def test_star_names_never_cover_an_arms_name():
+def test_star_names_never_cover_an_arms_name(monkeypatch):
+    draw = galaxy._chip
     for mobile in (False, True):
+        chips = []                                                # the box each name was given
+        monkeypatch.setattr(galaxy, "_chip", lambda box, chip: chips.append(box) or draw(box, chip))
         svg = plate(mobile=mobile)
-        chips = [tuple(float(v) for v in m) for m in re.findall(
-            r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="8"', svg)]
         letters = [(float(x), float(y)) for x, y in re.findall(
             r'<use href="#i[0-9a-f]+" transform="translate\(([\d.]+) ([\d.]+)\)', svg)]
         assert chips and letters
@@ -745,7 +805,7 @@ def test_a_stars_name_appears_a_moment_after_the_star():
     svg = plate(model=model)
     positions = place_stars(model, Geometry(False, len(model.arms)), "galaxy-dev")
     ignites = dict(entrance(svg))
-    names = re.findall(r'<g class="soft" style="animation-delay:([\d.]+)s"><rect [^>]*filter="url\(#lb\)"/>'
+    names = re.findall(r'<g class="soft" style="animation-delay:([\d.]+)s">' + CHIP +
                        r'<g transform="translate\(([-\d.]+) ([-\d.]+)\)', svg)
     assert len(names) == 2
     for key, (delay, _x, _y) in zip(sorted(model.labels, key=lambda k: -max(

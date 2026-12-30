@@ -36,6 +36,13 @@ def test_forbidden_rejects_smil():
         rules.no_forbidden_techniques(svg('<circle r="1"><animate attributeName="r" to="2" dur="1s"/></circle>'))
 
 
+@pytest.mark.parametrize("body", [
+    '<mask id="k"/>', '<g mask="url(#k)"/>', '<filter id="f"/>', '<rect filter="url(#f)"/>'])
+def test_forbidden_rejects_masks_and_filters(body):
+    with pytest.raises(AssertionError, match="offscreen"):
+        rules.no_forbidden_techniques(svg(body))
+
+
 def test_forbidden_rejects_group_opacity_on_particles():
     particles = "M1 1h.01" + "m2 2h.01" * 6
     with pytest.raises(AssertionError, match="stroke-opacity"):
@@ -207,7 +214,10 @@ def test_ending_rejects_an_entrance_that_does_not_hold_its_first_frame_through_i
 def test_ending_rejects_a_motion_only_element_left_visible():
     leave = '<g class="leave mo" opacity="0"/>'
     rules.animations_end_at_rest(animated(
-        ".leave{animation:leave 1s both}@keyframes leave{0%{opacity:1}100%{opacity:0}}", leave))
+        ".leave{animation:leave 1s both}@keyframes leave{0%{opacity:1}100%{opacity:0;visibility:hidden}}", leave))
+    with pytest.raises(AssertionError, match="still painted"):
+        rules.animations_end_at_rest(animated(
+            ".leave{animation:leave 1s both}@keyframes leave{0%{opacity:1}100%{opacity:0}}", leave))
     with pytest.raises(AssertionError, match="left visible"):
         rules.animations_end_at_rest(animated(
             ".leave{animation:leave 1s both}@keyframes leave{0%{opacity:0}100%{opacity:1}}", leave))

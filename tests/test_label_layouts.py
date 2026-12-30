@@ -144,7 +144,7 @@ def test_four_named_neighbours_with_long_names_each_find_a_place_of_their_own(mo
 def test_a_star_name_is_always_drawn_over_an_arm_name_never_under_it():
     """Where they do meet, the star's name stays whole: arm names are drawn first."""
     svg = galaxy.render(random_model(random.Random(5), 6), PROFILE, SKY, motion=False, seed="s")
-    first_label = svg.index('filter="url(#lb)"')
+    first_label = re.search(r'<g fill="#[0-9a-f]{6}"><rect ', svg).start()
     first_star = re.search(r'<circle r="[\d.]+" fill="(?:url\(#h[ny]\)|#[0-9a-f]{6}" fill-opacity=".09")', svg).start()
     last_arm_letter = max(match.start() for match in re.finditer(r'<use href="#i[0-9a-f]+" transform="translate', svg))
     assert last_arm_letter < first_star < first_label            # arm names, then stars, then the stars' names

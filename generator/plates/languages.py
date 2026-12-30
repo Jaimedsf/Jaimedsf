@@ -188,7 +188,7 @@ def _compose(shares: list, arms: list, theme, mobile: bool, motion: bool, list_l
                         for when, where in edge[:-1])
         mo.define("edge", f".edge{{animation:edge {SWEEP}s linear {SWEEP_STARTS}s both}}@keyframes edge{{"
                           f"0%{{transform:translateX({num(x0)}px);opacity:0}}3%{{opacity:1}}{stops}96%{{opacity:1}}"
-                          f"100%{{transform:translateX({num(edge[-1][1])}px);opacity:0}}}}")
+                          f"100%{{transform:translateX({num(edge[-1][1])}px);opacity:0;visibility:hidden}}}}")
         head = "#ffffff" if theme.dark else theme.now
         body.append(mo.only(
             f'<g{mo.cls("edge", only=True)} stroke-linecap="round">'

@@ -144,12 +144,39 @@ def _copies(geo: Geometry, r_lo: float, r_hi: float) -> list:
     return out
 
 
+def _veil(geo: Geometry, reach: float, fade: str, colour: str) -> str:
+    """What hides the dust drawn so far beyond `reach`: a ring that fades in, and the flat rest of the plate.
+
+    Only the ring is painted with the gradient, which is the costly part. The
+    flat part overlaps it by half a pixel, so no seam shows. Its corners are a
+    little rounder than the plate's own: several veils painted over the
+    plate's very edge would add up and make it jagged.
+    """
+    across, down = num(geo.width - 24), num(geo.height - 24)
+    hole = num(reach - 0.5)
+    hole_width = num(2 * float(hole))
+    return (f'<circle r="{num(reach * 0.9, 2)}" stroke="{fade}" stroke-width="{num(reach * 0.2, 2)}"/>'
+            f'<path fill="{colour}" fill-rule="evenodd" d="M{num(-geo.cx)} {num(12 - geo.cy)}a12 12 0 0 1 12-12h{across}a12 12 0 0 1 12 12'
+            f'v{down}a12 12 0 0 1-12 12h-{across}a12 12 0 0 1-12-12Z'
+            f'M-{hole} 0a{hole} {hole} 0 1 0 {hole_width} 0a{hole} {hole} 0 1 0-{hole_width} 0Z"/>')
+
+
 def dust(geo: Geometry, cuts: list, theme, rng, motion, keep: float = 1.0) -> tuple:
     """(defs, body) of the particle field, in coordinates relative to the core.
 
     cuts is the radius where each arm ends. Each arm has up to three layers
-    of particles flowing at different speeds, each layer behind a radial mask
-    that fades it in and out; then comes the dense bulge at the core.
+    of particles flowing at different speeds; then comes the dense bulge at
+    the core.
+
+    A layer fades out towards its end under a veil: the plate's own background
+    colour, clear up to 80% of the way and solid from the end outwards. On a
+    flat background that is the same picture as a mask, but it is two
+    plain shapes, while a mask costs two offscreen surfaces per layer on every frame.
+    A veil hides whatever was drawn before it, so layers are drawn from the
+    shortest reach to the longest, and anything else that lies under the
+    galaxy's outskirts (the sky) has to be drawn after the dust. A layer that
+    starts away from the core is cut there by a clip; the other layers of the
+    arm run through that spot, so its edge does not show.
 
     The cost is bounded whatever the number of arms. There are TILE_VARIANTS
     particle patterns per layer, which further arms reuse at another point of
@@ -175,7 +202,8 @@ def dust(geo: Geometry, cuts: list, theme, rng, motion, keep: float = 1.0) -> tu
     asked = sum(layers[layer][0] * len(copies) for _arm, layer, _lo, _hi, copies in bands)
     density = keep * (min(1.0, whole / asked) if asked else 1.0)
 
-    defs, body, ids, tiles, masks = [], [], [0], set(), {}
+    defs, ids, tiles, clips = [], [0], set(), {}
+    reaches = {}                                            # outer radius -> the flowing layers that end there
     for arm, layer, r_lo, r_hi, copies in bands:
         count, seconds, _inner, _outer, multiplier = layers[layer]
         tile = f"t{arm % TILE_VARIANTS}{layer}"
@@ -183,24 +211,30 @@ def dust(geo: Geometry, cuts: list, theme, rng, motion, keep: float = 1.0) -> tu
             tiles.add(tile)
             field = _field(_tile(geo, max(round(count * density), 1), multiplier, theme, rng), theme.glow, ids)
             defs.append(f'<g id="{tile}">{field}</g>')
-        reach = (num(r_lo), num(r_hi))
-        if reach not in masks:
-            masks[reach] = len(masks)
-            fade_in = "" if not r_lo else (
-                f'<stop offset="{num(max(r_lo - R * 0.1, 0) / r_hi, 3)}" stop-color="#fff" stop-opacity="0"/>'
-                f'<stop offset="{num(r_lo / r_hi, 3)}" stop-color="#fff"/>')
-            side = num(r_hi)
-            defs.append(
-                f'<radialGradient id="g{masks[reach]}">{fade_in}<stop offset=".8" stop-color="#fff"/>'
-                f'<stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>'
-                f'<mask id="k{masks[reach]}" maskUnits="userSpaceOnUse" x="-{side}" y="-{side}" '
-                f'width="{num(r_hi * 2)}" height="{num(r_hi * 2)}"><circle r="{side}" fill="url(#g{masks[reach]})"/></mask>')
+        clip = ""
+        if r_lo:
+            start = num(r_lo - R * 0.05)
+            if start not in clips:
+                clips[start] = len(clips)
+                far = num(R * 3)
+                defs.append(f'<clipPath id="k{clips[start]}"><path clip-rule="evenodd" d="M-{far}-{far}H{far}V{far}H-{far}Z'
+                            f'M-{start} 0a{start} {start} 0 1 0 {num(2 * float(start))} 0'
+                            f'a{start} {start} 0 1 0-{num(2 * float(start))} 0Z"/></clipPath>')
+            clip = f' clip-path="url(#k{clips[start]})"'
         leaves = math.degrees(geo.angle(arm))
         placed = "".join(f'<use href="#{tile}" transform="rotate({num(leaves + geo.copy(j)[0], 2)}) '
                          f'scale({num(geo.copy(j)[1], 4)})"/>' for j in copies)
         phase = rng.uniform(0, seconds)                     # drawn whether or not motion is on
-        body.append(f'<g mask="url(#k{masks[reach]})"><g{motion.cls("flow", delay=-phase, duration=seconds)}>'
-                    f'{placed}</g></g>')
+        flowing = f'<g{motion.cls("flow", delay=-phase, duration=seconds)}>{placed}</g>'
+        reaches.setdefault(num(r_hi), []).append(f'<g{clip}>{flowing}</g>' if clip else flowing)
+
+    body = []
+    for index, (reach, flowing) in enumerate(sorted(reaches.items(), key=lambda item: float(item[0]))):
+        defs.append(f'<radialGradient id="g{index}" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="{reach}">'
+                    f'<stop offset=".8" stop-color="{theme.bg}" stop-opacity="0"/>'
+                    f'<stop offset="1" stop-color="{theme.bg}"/></radialGradient>')
+        body += flowing
+        body.append(_veil(geo, float(reach), f"url(#g{index})", theme.bg))
 
     sizes = [(index, size[1]) for index, size in enumerate(SIZES)]
     bulge = {}
@@ -333,6 +367,44 @@ def place_labels(names: list, positions: dict, stars: dict, geo: Geometry, obsta
     return placed
 
 
+CHIP_STEPS = 8                    # nested shapes that make the soft edge of a label's backdrop
+CHIP_BLUR = 5.5                   # how soft, as the standard deviation of a Gaussian blur in pixels
+
+
+def _chip(box: tuple, chip: tuple) -> str:
+    """The soft backdrop behind a star's name: the box as a Gaussian blur would leave it, without the filter.
+
+    Each nested shape follows one level of the blurred box and adds the
+    opacity between that level and the one outside it.
+    """
+    x, y, width, height = box
+    colour, strength = chip
+
+    def blurred(distance: float, half: float) -> float:
+        """How much of a blurred bar of half-width `half` is left this far from its middle."""
+        root = CHIP_BLUR * math.sqrt(2)
+        return (math.erf((half - distance) / root) + math.erf((half + distance) / root)) / 2
+
+    def extent(level: float, half: float) -> float:
+        """The distance from the middle at which the blurred bar has fallen to a fraction of its peak."""
+        lo, hi = 0.0, half + 4 * CHIP_BLUR
+        for _ in range(30):
+            middle = (lo + hi) / 2
+            lo, hi = (middle, hi) if blurred(middle, half) > level * blurred(0, half) else (lo, middle)
+        return lo
+
+    peak = strength * blurred(0, width / 2) * blurred(0, height / 2)
+    out, below = [], 0.0
+    for step in range(CHIP_STEPS):
+        level = (step + 0.5) / CHIP_STEPS
+        half_w, half_h = extent(level, width / 2), extent(level, height / 2)
+        reached = peak * (step + 1) / CHIP_STEPS
+        out.append(f'<rect x="{num(x + width / 2 - half_w)}" y="{num(y + height / 2 - half_h)}" width="{num(2 * half_w)}" '
+                   f'height="{num(2 * half_h)}" rx="{num(half_h)}" fill-opacity="{num((reached - below) / (1 - below), 3)}"/>')
+        below = reached
+    return f'<g fill="{colour}">{"".join(out)}</g>'
+
+
 def arm_label(name: str, geo: Geometry) -> str:
     """A focus area's name as it is written along its arm: whole if it is short enough, cut otherwise."""
     limit = ARM_NAME_MAX_WIDTH if covers(clean(name), "italic") else ARM_NAME_FALLBACK_WIDTH
@@ -369,7 +441,7 @@ def arm_name_paths(model, geo: Geometry) -> list:
 T_IN = 3.6                        # seconds from the scattered field to stars resting on the arms
 ACTOR_GROUPS, ACTORS_PER_GROUP = 14, 48
 ACTOR_SIZES = (0.8, 1.3, 1.3, 2.0)       # three sizes, plain: they live four seconds and need no bloom
-FIELD_STARS = 80                  # the sparse background sky
+FIELD_STARS = 80                  # the sparse sky
 TWINKLING = 8                     # of which this many twinkle
 ENTRANCE_STEPS = 16               # more stars than this appear in groups instead of one by one
 PULSING = 8                       # active stars, beyond the named ones, whose halo breathes
@@ -410,7 +482,7 @@ def _identity(profile: dict, theme, geo: Geometry, ts: Typesetter) -> tuple:
 
 
 def _sky(geo: Geometry, theme, rng, motion) -> str:
-    """A sparse field of faint stars behind everything; a few of them twinkle."""
+    """A sparse field of faint stars; a few of them twinkle."""
     colour = theme.haze if theme.dark else theme.mute
     steady, twinkling = {}, []
     for index in range(FIELD_STARS if geo.width > 500 else FIELD_STARS * 5 // 8):
@@ -431,16 +503,18 @@ def _actors(geo: Geometry, cuts: list, theme, rng, motion, ids: list, keep: floa
 
     Each group is a sparse sample of the whole galaxy that starts rotated and
     enlarged by its own amount; together they read as a random field, and no
-    two stars follow the same path. They live four seconds and never stand
+    two stars follow the same path. A group fades in through stroke-opacity,
+    which its dots inherit, so it needs no layer of its own; and once gone the
+    actors are hidden, not just transparent, so they are not painted again. They live four seconds and never stand
     still, so their coordinates are whole pixels. Exists only when motion is on.
     """
     # one set of keyframes; each group brings its own turn (t, u, v) and spread (s, r)
     motion.define("act", (
         f".act{{animation:act {T_IN}s linear both}}"
-        "@keyframes act{0%{opacity:0;transform:rotate(var(--t)) scale(var(--s))}12%{opacity:1}"
+        "@keyframes act{0%{stroke-opacity:0;transform:rotate(var(--t)) scale(var(--s))}12%{stroke-opacity:1}"
         "40%{transform:rotate(var(--u)) scale(var(--r));animation-timing-function:cubic-bezier(.55,.05,.85,.5)}"
         "78%{transform:rotate(var(--v)) scale(.5);animation-timing-function:cubic-bezier(.2,.6,.3,1)}"
-        "100%{opacity:1;transform:rotate(0deg) scale(1)}}"))
+        "100%{transform:rotate(0deg) scale(1)}}"))
     sizes = [(index, size[1]) for index, size in enumerate(SIZES)]
     groups = []
     for _ in range(ACTOR_GROUPS):
@@ -463,7 +537,7 @@ def _actors(geo: Geometry, cuts: list, theme, rng, motion, ids: list, keep: floa
         groups.append(f'<g{motion.cls("act", delay=delay, vars=start)}>'
                       f'{_field(buckets, theme.glow, ids, bloom_on=False, places=0)}</g>')
     motion.define("leave", f".leave{{animation:leave 1s ease-in {num(T_IN + 0.35, 2)}s both}}"
-                           "@keyframes leave{0%{opacity:1}100%{opacity:0}}")
+                           "@keyframes leave{0%{opacity:1}100%{opacity:0;visibility:hidden}}")
     return f'<g{motion.cls("leave", only=True)}>{"".join(groups)}</g>'
 
 
@@ -523,12 +597,11 @@ def _compose(model, profile: dict, theme, mobile: bool, motion: bool, seed: str,
         f'<stop offset=".14" stop-color="{theme.haze}" stop-opacity="{k[1]}"/>'
         f'<stop offset=".5" stop-color="{theme.haze}" stop-opacity="{k[2]}"/>'
         f'<stop offset="1" stop-color="{theme.haze}" stop-opacity="0"/></radialGradient>',
-        '<filter id="lb" x="-40%" y="-80%" width="180%" height="260%"><feGaussianBlur stdDeviation="5.5"/></filter>',
         dust_defs,
     ]
-    body = [sky,
-            f'<g transform="translate({geo.cx} {geo.cy})" {PARTICLE_GROUP}><circle{mo.cls("ignite")} r="{num(geo.radius * 0.5)}" '
-            f'fill="url(#cg)"/><g{mo.cls("arrive")}>{dust_body}</g>{actors}</g>']
+    # the sky goes over the galaxy: the dust's veils would hide it
+    body = [f'<g transform="translate({geo.cx} {geo.cy})" {PARTICLE_GROUP}><circle{mo.cls("ignite")} r="{num(geo.radius * 0.5)}" '
+            f'fill="url(#cg)"/><g{mo.cls("arrive")}>{dust_body}</g>{actors}</g>', sky]
 
     # stars appear in the order their repositories were created
     order = [name for name in model.order if name in positions]
@@ -571,8 +644,7 @@ def _compose(model, profile: dict, theme, mobile: bool, motion: bool, seed: str,
                                                           star_counts, geo, identity_boxes, written,
                                                           stretches).items():
         labels.append(f'<g{mo.cls("soft", delay=when[name] + 0.35)}>'
-                      f'<rect x="{num(box[0])}" y="{num(box[1])}" width="{num(box[2])}" height="{num(box[3])}" rx="8" '
-                      f'fill="{theme.chip[0]}" fill-opacity="{theme.chip[1]}" filter="url(#lb)"/>'
+                      f'{_chip(box, theme.chip)}'
                       f'{ts.line(x, baseline, label_text(written[name], geo), size, theme.ink, LABEL_STYLE, anchor, halo=(theme.bg, 2.4, 0.55))}</g>')
     # arm names go under the stars and their names, as in a chart where the grid is drawn first
     if arm_names:

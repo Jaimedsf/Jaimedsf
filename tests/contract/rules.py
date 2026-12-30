@@ -117,6 +117,8 @@ def animations_end_at_rest(svg):
             if motion_only[name]:
                 assert last and all(re.search(r"opacity:0(?![.\d])", body) for body in last), \
                     f".{name} is only for motion but is left visible when it ends"
+                assert all("visibility:hidden" in body for body in last), \
+                    f".{name} is still painted on every frame after it ends: opacity:0 alone does not skip it"
             else:
                 for body in last:
                     for declaration in filter(None, body.split(";")):
@@ -125,9 +127,16 @@ def animations_end_at_rest(svg):
 
 
 def no_forbidden_techniques(svg):
-    """T2. No non-scaling strokes, no SMIL, no group opacity on or around particle paths."""
+    """T2. No non-scaling strokes, no SMIL, no masks, no filters, no group opacity on or around particle paths.
+
+    A browser repaints an animated image whole, on every frame, and a mask or a
+    filter costs it one or two offscreen surfaces each time: the galaxy's six
+    masks were three quarters of its frame.
+    """
     assert "vector-effect" not in svg, "vector-effect breaks under pinch zoom"
     for tag, attrib, ancestors in _tree(svg):
+        assert tag not in ("mask", "filter") and not {"mask", "filter"} & set(attrib), \
+            f"<{tag}>: masks and filters are redrawn offscreen on every frame"
         assert tag not in SMIL_TAGS, f"<{tag}>: SMIL cannot be switched off by a media query"
         if tag == "path" and attrib.get("d", "").count("h.01") >= _PARTICLES:
             layered = [a for a in [attrib] + ancestors if "opacity" in a and "mo" not in _classes(a)]
