@@ -267,7 +267,7 @@ def test_a_bright_edge_travels_with_the_sweep_and_exists_only_in_motion():
     css = re.search(r"<style>(.*?)</style>", svg).group(1)
     frames = re.search(r"@keyframes edge\{(.*?\})\}", css).group(1)
     assert frames.startswith("0%{transform:translateX(44px);opacity:0}")
-    assert re.search(r"100%\{transform:translateX\(806px\);opacity:0\}$", frames)
+    assert re.search(r"100%\{transform:translateX\(806px\);opacity:0;visibility:hidden\}$", frames)
     assert "edge" not in plate(motion=False)
 
 

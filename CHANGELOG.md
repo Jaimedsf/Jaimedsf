@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+Changed
+- The images are much cheaper to animate and look the same. The galaxy no longer uses masks or blur filters, which the browser had to redraw offscreen on every frame, and what only exists for the entrance is no longer painted once it is over.
+
 ## 2.0.0
 
 The galaxy is now drawn from your data. A full description of what each image shows, and of what changes for an existing setup, is in the README ("How to read the galaxy" and "Migrating from version 1").
