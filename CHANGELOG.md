@@ -4,6 +4,7 @@
 
 Changed
 - The images are much cheaper to animate and look the same. The galaxy no longer uses masks or blur filters, which the browser had to redraw offscreen on every frame, and what only exists for the entrance is no longer painted once it is over.
+- Slow loops advance 30 times a second instead of on every frame of the display, so a fast display no longer multiplies the cost.
 
 ## 2.0.0
 

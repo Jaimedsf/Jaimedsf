@@ -2,7 +2,7 @@
 
 import pytest
 
-from generator.motion import GUARD, Motion
+from generator.motion import CATALOG, GUARD, Motion, ticks
 
 
 def test_cls_names_the_animation_and_sets_its_timing():
@@ -97,4 +97,22 @@ def test_grow_sweeps_an_element_open_from_its_left_edge_at_a_steady_pace():
 def test_breathe_dims_to_half_and_back_every_six_seconds():
     motion = Motion()
     assert motion.cls("breathe", delay=-1.1) == ' class="breathe" style="animation-delay:-1.1s"'
-    assert ".breathe{animation:breathe 6s ease-in-out infinite}@keyframes breathe{50%{opacity:.5}}" in motion.css()
+    css = motion.css()
+    assert ".breathe{animation:breathe 6s steps(18) infinite}" in css and "50%{opacity:.5}}" in css
+
+
+def test_a_pulse_follows_the_ease_in_out_curve():
+    css = CATALOG["tw"]                                           # dims to .4; the curve is a tenth, half and nine tenths of the way
+    assert "12.5%,87.5%{opacity:.923}25%,75%{opacity:.7}37.5%,62.5%{opacity:.477}50%{opacity:.4}" in css
+
+
+def test_a_clocked_loop_starts_on_a_tick_and_an_entrance_starts_when_told():
+    motion = Motion()
+    assert 'animation-delay:-.4s' in motion.cls("tw", delay=-0.37)
+    assert 'animation-delay:.37s' in motion.cls("pop", delay=0.37)
+
+
+def test_a_stretch_that_is_not_a_whole_number_of_ticks_is_refused():
+    assert ticks(0.5) == "steps(15)"
+    with pytest.raises(ValueError):
+        ticks(7.25)

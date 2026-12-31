@@ -126,6 +126,38 @@ def animations_end_at_rest(svg):
                             f".{name} ends away from the still image: {declaration}"
 
 
+def loops_share_one_clock(svg):
+    """T1c. Every loop but the comets ticks 30 times a second, all at the same moments.
+
+    The browser repaints the whole image when anything in it changes, so one
+    loop off the clock costs a repaint on every frame of the display.
+    """
+    inline = {}
+    for _tag, attrib in _elements(_STYLE.sub("", svg)):
+        for name in _classes(attrib):
+            inline.setdefault(name, []).append(attrib.get("style", ""))
+
+    def whole(value):
+        return abs(value * 30 - round(value * 30)) < 1e-6
+
+    for css in _STYLE.findall(svg):
+        frames = {name: _FRAME.findall(body) for name, body in _KEYFRAMES.findall(css)}
+        for name, declarations in _RULE.findall(_without_keyframes(css)):
+            if "infinite" not in declarations or name == "comet":
+                continue
+            marks = sorted({0.0, 100.0} | {float(mark.strip().rstrip("%")) for selector, _body in frames[name]
+                                           for mark in selector.split(",") if "%" in mark})
+            for style in inline.get(name, []):
+                merged = declarations + ";" + style
+                duration = float((re.search(r"animation-duration:([\d.]+)s", merged) or re.search(r" ([\d.]+)s", merged)).group(1))
+                steps = re.search(r"steps\((\d+)\)", merged)
+                assert steps, f".{name} moves on every frame of the display"
+                for begin, end in zip(marks, marks[1:]):
+                    assert abs(duration * (end - begin) / 100 * 30 - int(steps.group(1))) < 0.01, f".{name} is off the clock"
+                delay = re.search(r"animation-delay:(-?[\d.]+)s", merged)
+                assert not delay or whole(float(delay.group(1))), f".{name} starts between two ticks"
+
+
 def no_forbidden_techniques(svg):
     """T2. No non-scaling strokes, no SMIL, no masks, no filters, no group opacity on or around particle paths.
 
